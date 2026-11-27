@@ -233,24 +233,55 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
 
   async function toggleRecording() {
     if (isRecording && mediaRecorderRef.current) {
-      mediaRecorderRef.current.stop();
+      try {
+        if (mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch (e) {
+        console.warn('Error stopping MediaRecorder:', e);
+      }
       setIsRecording(false);
+      return;
+    }
+
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      onError(
+        'Microphone API is not accessible in this embedded preview frame. Please open the preview URL directly in a new tab (https://ais-dev-dlp4lrnhvpx47c4lbcvty3-782158522276.asia-east1.run.app) or use the text box below.'
+      );
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(
+      let recorder: MediaRecorder;
+      let mimeType = 'audio/webm';
+
+      const candidateMimes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg',
+        'audio/wav',
+      ];
+      const preferredMime = candidateMimes.find(
         (m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)
       );
-      const recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
-      const mimeType = (recorder.mimeType || preferredMime || 'audio/webm').split(';')[0].trim();
+
+      try {
+        recorder = preferredMime
+          ? new MediaRecorder(stream, { mimeType: preferredMime })
+          : new MediaRecorder(stream);
+        mimeType = (recorder.mimeType || preferredMime || 'audio/webm').split(';')[0].trim();
+      } catch {
+        // Fallback without mimeType option if constructor fails
+        recorder = new MediaRecorder(stream);
+        mimeType = (recorder.mimeType || 'audio/webm').split(';')[0].trim();
+      }
+
       chunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
       };
 
       recorder.onstop = async () => {
@@ -270,8 +301,26 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
       mediaRecorderRef.current = recorder;
       recorder.start();
       setIsRecording(true);
-    } catch {
-      onError('Microphone access is unavailable. You can type or select a quick question below.');
+    } catch (err: unknown) {
+      const error = err as Error;
+      console.error('[Microphone Access Error]:', err);
+      if (error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError') {
+        onError(
+          'Microphone permission was blocked by the browser or preview frame. Please click the site settings/camera icon in your address bar to allow microphone, or open the preview URL in a new browser window.'
+        );
+      } else if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
+        onError('No microphone hardware was detected on your system.');
+      } else if (error?.name === 'NotReadableError' || error?.name === 'TrackStartError') {
+        onError('Microphone is currently in use by another app (e.g. Zoom/Teams). Please free the mic and try again.');
+      } else if (error?.name === 'SecurityError') {
+        onError(
+          'Microphone is restricted by iframe security. Open the preview URL directly in a new browser tab to use voice.'
+        );
+      } else {
+        onError(
+          `Microphone unavailable (${error?.name || 'Error'}: ${error?.message || 'Access failed'}). You can also type or select a question below.`
+        );
+      }
     }
   }
 
