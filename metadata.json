@@ -1,0 +1,10 @@
+{
+  "name": "ClearWard",
+  "description": "AI Cashless Claims, Discharge & Claim-Status Copilot for hospitals, insurance reviewers, and patients.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
