@@ -1,5 +1,5 @@
 {
-  "name": "ClearWard",
+  "name": "MediFlow",
   "description": "AI Cashless Claims, Discharge & Claim-Status Copilot for hospitals, insurance reviewers, and patients.",
   "requestFramePermissions": [
     "microphone"

@@ -76,7 +76,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-[1400px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            ClearWard
+            MediFlow
           </span>
           <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
             Cashless Claims, Discharge &amp; Status Copilot
@@ -90,7 +90,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           <div className="flex items-center justify-between gap-4 pb-5 border-b border-slate-100">
             <div>
               <h1 className="text-xl font-semibold text-slate-900">
-                {mode === 'login' ? 'Sign in to ClearWard' : 'Create your ClearWard account'}
+                {mode === 'login' ? 'Sign in to MediFlow' : 'Create your MediFlow account'}
               </h1>
               <p className="text-xs text-slate-500 mt-1">
                 Role-scoped access for hospital desks, TPA reviewers, and patients.

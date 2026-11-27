@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Lock,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
@@ -32,6 +33,9 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
   const [submittingDecision, setSubmittingDecision] = useState<string | null>(null);
 
   const statusMeta = getStatusStyle(claim.status);
+  const isApproved = claim.status === 'Approved';
+  const isRejected = claim.status === 'Rejected';
+  const isFinalized = isApproved || isRejected;
 
   React.useEffect(() => {
     setAdjustedAmount(String(claim.admissibleAmount));
@@ -39,6 +43,10 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
   }, [claim.id, claim.admissibleAmount]);
 
   async function submitDecision(decision: 'Approve' | 'Query' | 'Reject') {
+    if (isFinalized) {
+      onError(`Claim ${claim.claimNumber} is already ${claim.status} and cannot be changed.`);
+      return;
+    }
     if ((decision === 'Query' || decision === 'Reject') && !rationale.trim()) {
       onError('Please enter a rationale before raising a Query or Rejecting the claim.');
       return;
@@ -332,6 +340,22 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
               Every action updates claim ownership, patient updates, and the immutable MongoDB audit trail.
             </p>
 
+            {isFinalized && (
+              <div
+                className={`mb-4 flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg border text-xs ${
+                  isApproved
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">Decision Locked ({claim.status}):</span> Once a
+                  claim is approved or rejected, its adjudication state cannot be changed.
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -351,8 +375,9 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
                     min={0}
                     max={claim.claimedAmount}
                     value={adjustedAmount}
+                    disabled={isFinalized}
                     onChange={(e) => setAdjustedAmount(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30"
+                    className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -364,9 +389,14 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
                 <textarea
                   rows={3}
                   value={rationale}
+                  disabled={isFinalized}
                   onChange={(e) => setRationale(e.target.value)}
-                  placeholder="Enter approval note, missing document query, or rejection clause rationale..."
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30"
+                  placeholder={
+                    isFinalized
+                      ? `Claim is finalized as ${claim.status}.`
+                      : 'Enter approval note, missing document query, or rejection clause rationale...'
+                  }
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -374,19 +404,33 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
                 <button
                   type="button"
                   onClick={() => submitDecision('Approve')}
-                  disabled={submittingDecision !== null}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#16A34A] rounded-lg hover:bg-[#15803D] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                  disabled={isFinalized || submittingDecision !== null}
+                  aria-disabled={isFinalized}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#16A34A] rounded-lg transition-colors whitespace-nowrap ${
+                    isFinalized
+                      ? isApproved
+                        ? 'ring-2 ring-emerald-600/30 cursor-not-allowed'
+                        : 'opacity-35 cursor-not-allowed'
+                      : 'hover:bg-[#15803D] disabled:opacity-60 cursor-pointer'
+                  }`}
                 >
-                  {submittingDecision === 'Approve' && (
+                  {submittingDecision === 'Approve' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  )}
-                  Approve
+                  ) : isApproved ? (
+                    <Lock className="w-3.5 h-3.5" />
+                  ) : null}
+                  {isApproved ? 'Approved' : 'Approve'}
                 </button>
                 <button
                   type="button"
                   onClick={() => submitDecision('Query')}
-                  disabled={submittingDecision !== null}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#D97706] rounded-lg hover:bg-[#B45309] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                  disabled={isFinalized || submittingDecision !== null}
+                  aria-disabled={isFinalized}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#D97706] rounded-lg transition-colors whitespace-nowrap ${
+                    isFinalized
+                      ? 'opacity-35 cursor-not-allowed'
+                      : 'hover:bg-[#B45309] disabled:opacity-60 cursor-pointer'
+                  }`}
                 >
                   {submittingDecision === 'Query' && (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -396,13 +440,22 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
                 <button
                   type="button"
                   onClick={() => submitDecision('Reject')}
-                  disabled={submittingDecision !== null}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#DC2626] rounded-lg hover:bg-[#B91C1C] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                  disabled={isFinalized || submittingDecision !== null}
+                  aria-disabled={isFinalized}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#DC2626] rounded-lg transition-colors whitespace-nowrap ${
+                    isFinalized
+                      ? isRejected
+                        ? 'ring-2 ring-red-600/30 cursor-not-allowed'
+                        : 'opacity-35 cursor-not-allowed'
+                      : 'hover:bg-[#B91C1C] disabled:opacity-60 cursor-pointer'
+                  }`}
                 >
-                  {submittingDecision === 'Reject' && (
+                  {submittingDecision === 'Reject' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  )}
-                  Reject
+                  ) : isRejected ? (
+                    <Lock className="w-3.5 h-3.5" />
+                  ) : null}
+                  {isRejected ? 'Rejected' : 'Reject'}
                 </button>
               </div>
             </div>

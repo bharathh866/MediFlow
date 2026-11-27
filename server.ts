@@ -817,6 +817,13 @@ async function startServer() {
         return;
       }
 
+      if (claim.status === 'Approved' || claim.status === 'Rejected') {
+        res.status(409).json({
+          error: `Claim ${claim.claimNumber} is already ${claim.status}. Finalized decisions cannot be changed.`,
+        });
+        return;
+      }
+
       const { decision, rationale, adjustedAdmissibleAmount } = req.body as {
         decision: 'Approve' | 'Query' | 'Reject';
         rationale?: string;

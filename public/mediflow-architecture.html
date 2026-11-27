@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>MediFlow - Solution Architecture Abstract</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #1e293b;
+            max-width: 800px;
+            margin: 40px auto;
+            padding: 0 20px;
+        }
+        h1 { font-size: 26px; color: #0f172a; border-bottom: 2px solid #0f766e; padding-bottom: 10px; margin-top: 0; }
+        h2 { font-size: 18px; color: #0f766e; margin-top: 24px; }
+        h3 { font-size: 14px; color: #334155; margin-top: 16px; }
+        p, li { font-size: 13px; color: #475569; }
+        ul { padding-left: 20px; }
+        code { font-family: monospace; background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+        .footer { margin-top: 40px; border-top: 1px solid #e2e8f0; padding-top: 15px; font-size: 11px; color: #94a3b8; text-align: center; }
+        @media print {
+            body { margin: 20px; padding: 0; max-width: 100%; }
+            .no-print { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div style="text-align: right; margin-bottom: 20px;" class="no-print">
+        <button onclick="window.print()" style="background: #0f766e; color: white; border: none; padding: 10px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px;">Save as PDF / Print</button>
+    </div>
+
+    <h1>MediFlow: Solution Architecture &amp; Technical Abstract</h1>
+
+    <h2>1. Executive Summary &amp; Problem Addressed</h2>
+    <p><strong>The Problem:</strong> Cashless medical claims processing and inpatient discharge workflows in modern healthcare suffer from severe friction, administrative bottlenecks, and information asymmetry across hospital billing desks, third-party administrators (TPAs), and patients.</p>
+    <ul>
+        <li><strong>Hospital Desks:</strong> Pre-authorization packets involve unstructured paperwork (handwritten prescriptions, itemized bills, physician notes) leading to missing document queries and delayed discharges.</li>
+        <li><strong>TPA &amp; Insurance Reviewers:</strong> Manual adjudication requires cross-referencing hundreds of pages of policy clauses, NPPA implant price caps, IRDAI non-medical consumable exclusion lists, and length-of-stay (LOS) clinical benchmarks.</li>
+        <li><strong>Patients &amp; Families:</strong> Opacity regarding coverage versus out-of-pocket liability leads to surprise charges at the discharge counter.</li>
+    </ul>
+    <p><strong>The Solution: MediFlow</strong> is an AI-powered Cashless Claims, Discharge &amp; Claim-Status Copilot that unifies the Hospital Insurance Desk, TPA Claims Reviewer, and Patient into a real-time collaborative ecosystem, cutting discharge cycle times from days to minutes.</p>
+
+    <h2>2. Technological Innovations</h2>
+    <ul>
+        <li><strong>Multimodal Vision-OCR &amp; Structured Extraction:</strong> Automatically parses messy handwritten prescriptions, scanned hospital bills, and diagnostic reports into validated JSON schemas using Google Gemini.</li>
+        <li><strong>Deterministic Policy Clause &amp; LOS Grounding Engine:</strong> Executes structured evaluation loops comparing claim parameters against active policy schedules and clinical benchmarks (e.g., LOS-CARD-01 for PTCA stenting) to eliminate AI hallucination.</li>
+        <li><strong>Multilingual Voice &amp; Text Status Copilot:</strong> Empowers patients to query claim status in 7 languages via text or speech, utilizing Gemini transcription and text-to-speech pipelines for natural audio replies.</li>
+        <li><strong>Resilient Dual-Mode Storage Architecture:</strong> Bridges cloud-hosted MongoDB Atlas with an automatic in-memory fallback store for zero-downtime preview availability.</li>
+    </ul>
+
+    <h2>3. System Design &amp; Architectural Components</h2>
+    <p>MediFlow is engineered as a modern Single Page Application (SPA) backed by a Node.js/Express server and document database:</p>
+    <ul>
+        <li><strong>Frontend Presentation Tier:</strong> React 19, TypeScript, Tailwind CSS v4, with role-tailored workspaces and responsive design.</li>
+        <li><strong>Backend API Tier:</strong> Express server providing REST endpoints for claim intake, Vision-OCR, AI re-auditing, reviewer adjudication, voice queries, and immutable audit event logging.</li>
+        <li><strong>State &amp; Data Store:</strong> MongoDB Atlas persistence (<code>clearward</code> database) with automatic schema indexing, seeding, and in-memory fallback.</li>
+    </ul>
+
+    <h2>4. Security, Access Control &amp; Data Integrity</h2>
+    <ul>
+        <li><strong>Role-Based Access Control (RBAC):</strong> Strict server-side middleware (<code>requireAuth</code>, <code>requireRole</code>) enforces role boundaries across hospital, reviewer, and patient views.</li>
+        <li><strong>Immutability &amp; Audit Trail:</strong> Every action appends an immutable record with timestamps, actor metadata, status transitions, and cited policy clauses.</li>
+        <li><strong>Finalized Decision Lock:</strong> Once a claim is approved or rejected, decision states are permanently locked on both UI and backend to prevent tampering.</li>
+    </ul>
+
+    <div class="footer">
+        MediFlow Architecture Abstract · Generated live from AI Studio Build Environment
+    </div>
+</body>
+</html>

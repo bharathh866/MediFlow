@@ -2,11 +2,15 @@ import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Download,
+  FileText,
   Loader2,
   Mic,
+  Printer,
   Send,
   Square,
   Volume2,
+  X,
 } from 'lucide-react';
 import { ClaimRecord } from '../types';
 import { authFetch } from '../utils/api';
@@ -42,12 +46,24 @@ interface ChatReply {
   audioBase64: string | null;
 }
 
+interface DeductionDetail {
+  title: string;
+  billed: number;
+  admissible: number;
+  difference: number;
+  reason: string;
+  category: string;
+}
+
 export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, onError }) => {
   const [language, setLanguage] = useState('English');
   const [textQuery, setTextQuery] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [replies, setReplies] = useState<ChatReply[]>([]);
+  const [selectedDeduction, setSelectedDeduction] = useState<DeductionDetail | null>(null);
+  const [showStatementModal, setShowStatementModal] = useState(false);
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
@@ -90,6 +106,88 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
     } catch {
       // Browser autoplay restriction handled cleanly by Replay button
     }
+  }
+
+  function downloadStatementAsHtml() {
+    const htmlContent = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>MediFlow Statement - ${claim.claimNumber}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 40px; color: #0f172a; max-width: 750px; margin: 0 auto; background: #f8fafc; }
+    .card { background: #ffffff; padding: 30px; border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+    h1 { font-size: 20px; color: #0f766e; margin-top: 0; }
+    .meta { font-size: 13px; color: #475569; margin-bottom: 20px; display: flex; justify-content: space-between; border-bottom: 1px solid #e2e8f0; padding-bottom: 15px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
+    th, td { border: 1px solid #e2e8f0; padding: 10px 14px; text-align: left; }
+    th { background: #f1f5f9; color: #334155; }
+    .text-right { text-align: right; }
+    .summary { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; padding: 15px; border-radius: 8px; margin-top: 25px; font-size: 13px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>MediFlow · Patient Out-of-Pocket Payment Estimate Statement</h1>
+    <div class="meta">
+      <div>
+        <strong>Claim #:</strong> ${claim.claimNumber}<br>
+        <strong>Patient Name:</strong> ${claim.patientName}<br>
+        <strong>Policy Number:</strong> ${claim.policyNumber}
+      </div>
+      <div style="text-align: right;">
+        <strong>Hospital:</strong> ${claim.hospitalName}<br>
+        <strong>Insurer:</strong> ${claim.insurerName}<br>
+        <strong>Status:</strong> ${claim.status}
+      </div>
+    </div>
+    
+    <table>
+      <thead>
+        <tr>
+          <th>Expense Category</th>
+          <th class="text-right">Billed</th>
+          <th class="text-right">Covered</th>
+          <th class="text-right">Your Share</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${claim.billItems.map(bi => `
+          <tr>
+            <td><strong>${bi.description}</strong><br><span style="font-size:11px; color:#64748b;">${bi.category} · ${bi.anomalyType}</span></td>
+            <td class="text-right">₹${bi.billedAmount.toLocaleString('en-IN')}</td>
+            <td class="text-right" style="color: #16a34a;">₹${bi.admissibleAmount.toLocaleString('en-IN')}</td>
+            <td class="text-right" style="color: #d97706; font-weight: bold;">₹${(bi.billedAmount - bi.admissibleAmount).toLocaleString('en-IN')}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+      <tfoot>
+        <tr style="font-weight: bold; background: #f8fafc;">
+          <td>Total Payable Estimate</td>
+          <td class="text-right">₹${claim.claimedAmount.toLocaleString('en-IN')}</td>
+          <td class="text-right" style="color: #16a34a;">₹${claim.admissibleAmount.toLocaleString('en-IN')}</td>
+          <td class="text-right" style="color: #b45309; font-size: 14px;">₹${claim.estimatedPatientOwed.toLocaleString('en-IN')}</td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <div class="summary">
+      <strong>Discharge Sign-off Note:</strong><br>
+      Present this statement at the hospital discharge billing counter. Insurer approved cashless amount (₹${claim.admissibleAmount.toLocaleString('en-IN')}) is remitted directly by ${claim.insurerName}. Patient estimated out-of-pocket payable is ₹${claim.estimatedPatientOwed.toLocaleString('en-IN')}.
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const blob = new Blob([htmlContent], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `MediFlow_Statement_${claim.claimNumber}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   }
 
   async function sendVoiceOrTextQuery(payload: {
@@ -252,9 +350,19 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left 6 Cols: Plain-Language Coverage & Out-of-Pocket */}
         <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <h3 className="text-base font-semibold text-slate-900">
-            Financial Clarity: Covered vs. What You Owe
-          </h3>
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <h3 className="text-base font-semibold text-slate-900">
+              Financial Clarity: Covered vs. What You Owe
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowStatementModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Download Statement
+            </button>
+          </div>
 
           <div className="grid grid-cols-3 gap-4 pb-5 border-b border-slate-100">
             <div>
@@ -288,10 +396,50 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
             </div>
 
             <div>
-              <h4 className="text-xs font-semibold text-slate-500 mb-1">What You Owe & Why</h4>
-              <p className="text-slate-700 leading-relaxed">
+              <h4 className="text-xs font-semibold text-slate-500 mb-1">
+                What You Owe &amp; Why <span className="text-[11px] font-normal text-teal-700">(Click items for breakdown)</span>
+              </h4>
+              <p className="text-slate-700 leading-relaxed mb-3">
                 {claim.patientPlainSummary.whatYouOwe}
               </p>
+
+              {/* Clickable Deduction Breakdown List */}
+              <div className="space-y-2">
+                {claim.billItems
+                  .filter((bi) => bi.billedAmount > bi.admissibleAmount)
+                  .map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedDeduction({
+                          title: item.description,
+                          billed: item.billedAmount,
+                          admissible: item.admissibleAmount,
+                          difference: item.billedAmount - item.admissibleAmount,
+                          reason: item.anomalyReason,
+                          category: item.category,
+                        })
+                      }
+                      className="w-full text-left p-3 rounded-lg border border-amber-200 bg-amber-50/60 hover:bg-amber-100/70 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-amber-900">{item.description}</div>
+                        <div className="text-[11px] text-amber-700 mt-0.5 leading-relaxed">
+                          {item.anomalyReason}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-xs font-mono font-semibold text-amber-800">
+                          -{formatINR(item.billedAmount - item.admissibleAmount)}
+                        </span>
+                        <div className="text-[10px] font-medium text-teal-700 mt-0.5 underline">
+                          View Breakdown
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+              </div>
             </div>
 
             <div>
@@ -448,6 +596,183 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
           </div>
         </section>
       </div>
+
+      {/* Click-to-Explain Deduction Modal */}
+      {selectedDeduction && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <span className="text-[11px] font-mono uppercase tracking-wider text-teal-700 font-semibold">
+                  {selectedDeduction.category} Deduction Breakdown
+                </span>
+                <h3 className="text-base font-semibold text-slate-900 mt-0.5">
+                  {selectedDeduction.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDeduction(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-center">
+              <div>
+                <div className="text-[11px] text-slate-500">Billed Amount</div>
+                <div className="text-sm font-semibold font-mono text-slate-900 mt-0.5">
+                  {formatINR(selectedDeduction.billed)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Insurer Covered</div>
+                <div className="text-sm font-semibold font-mono text-emerald-700 mt-0.5">
+                  {formatINR(selectedDeduction.admissible)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Your Share</div>
+                <div className="text-sm font-semibold font-mono text-amber-700 mt-0.5">
+                  {formatINR(selectedDeduction.difference)}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 text-xs text-slate-700 leading-relaxed">
+              <div>
+                <h4 className="font-semibold text-slate-900 mb-1">Audit Rationale &amp; Policy Reason</h4>
+                <p className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900">
+                  {selectedDeduction.reason}
+                </p>
+              </div>
+              <div>
+                <h4 className="font-semibold text-slate-900 mb-1">Proration Formula &amp; Calculation</h4>
+                <p className="text-slate-600">
+                  Calculated by comparing the hospital billed line item against active policy schedule limits or IRDAI non-medical annexures. The uncovered portion ({formatINR(selectedDeduction.difference)}) is patient-borne at discharge.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedDeduction(null)}
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                Got It
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Downloadable Discharge Cost Statement Modal */}
+      {showStatementModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div>
+                <div className="text-xs font-mono font-semibold text-teal-700 uppercase tracking-wider">
+                  MediFlow Cashless &amp; Discharge Statement
+                </div>
+                <h3 className="text-lg font-bold text-slate-900 mt-0.5">
+                  Patient Out-of-Pocket Payment Estimate Statement
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStatementModal(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Statement Header info */}
+            <div className="grid grid-cols-2 gap-4 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div>
+                <span className="text-slate-500">Claim Number:</span> <strong className="font-mono">{claim.claimNumber}</strong><br />
+                <span className="text-slate-500">Patient Name:</span> <strong>{claim.patientName}</strong><br />
+                <span className="text-slate-500">Policy Number:</span> <strong className="font-mono">{claim.policyNumber}</strong>
+              </div>
+              <div className="text-right sm:text-left">
+                <span className="text-slate-500">Hospital:</span> <strong>{claim.hospitalName}</strong><br />
+                <span className="text-slate-500">Insurer:</span> <strong>{claim.insurerName}</strong><br />
+                <span className="text-slate-500">Status:</span> <strong className="text-teal-700">{claim.status}</strong>
+              </div>
+            </div>
+
+            {/* Financial Summary Table */}
+            <div className="space-y-3">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Financial Summary Breakdown
+              </h4>
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                      <th className="py-2.5 px-3 font-medium">Expense Category</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Billed</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Covered</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Your Share</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono">
+                    {claim.billItems.map((bi) => (
+                      <tr key={bi.id}>
+                        <td className="py-2.5 px-3 font-sans text-slate-900">
+                          <div className="font-medium">{bi.description}</div>
+                          <div className="text-[10px] text-slate-500">{bi.category}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-700">{formatINR(bi.billedAmount)}</td>
+                        <td className="py-2.5 px-3 text-right text-emerald-700">{formatINR(bi.admissibleAmount)}</td>
+                        <td className="py-2.5 px-3 text-right text-amber-700 font-semibold">{formatINR(bi.billedAmount - bi.admissibleAmount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-100 font-semibold text-slate-900 border-t border-slate-200">
+                      <td className="py-3 px-3">Total Payable Estimate</td>
+                      <td className="py-3 px-3 text-right font-mono">{formatINR(claim.claimedAmount)}</td>
+                      <td className="py-3 px-3 text-right font-mono text-emerald-700">{formatINR(claim.admissibleAmount)}</td>
+                      <td className="py-3 px-3 text-right font-mono text-amber-800 text-sm">{formatINR(claim.estimatedPatientOwed)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            <div className="text-xs text-slate-600 bg-teal-50 border border-teal-200 rounded-xl p-3.5 space-y-1">
+              <div className="font-semibold text-teal-900">Discharge Sign-off Note</div>
+              <p>
+                Present this statement at the hospital discharge billing counter. Insurer approved cashless amount ({formatINR(claim.admissibleAmount)}) is remitted directly by {claim.insurerName}. Patient estimated out-of-pocket payable is {formatINR(claim.estimatedPatientOwed)}.
+              </p>
+            </div>
+
+            <div className="pt-2 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={downloadStatementAsHtml}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] rounded-lg hover:bg-[#0D655E] transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download Statement File (.html)
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowStatementModal(false)}
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#0F766E] rounded-lg hover:bg-[#0D655E] transition-colors cursor-pointer"
+              >
+                Close Statement
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

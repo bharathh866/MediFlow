@@ -213,7 +213,7 @@ export default function App() {
             onClick={() => setSection('workspace')}
             className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            ClearWard
+            MediFlow
           </button>
 
           {/* Zone 2: Role-scoped single-line nav links */}
@@ -255,8 +255,17 @@ export default function App() {
             )}
           </nav>
 
-          {/* Zone 3: 1 Primary CTA */}
-          <div className="shrink-0">
+          {/* Zone 3: Signed-in Account / Login Name & Primary CTA */}
+          <div className="flex items-center gap-4 shrink-0">
+            {authUser && (
+              <div className="hidden sm:block text-xs text-right">
+                <div className="font-semibold text-slate-900">{authUser.name}</div>
+                <div className="text-slate-500">
+                  {getRoleDisplayName(authUser.role)} · <span className="font-mono">{authUser.email}</span>
+                </div>
+              </div>
+            )}
+
             {authUser.role === 'hospital' ? (
               <button
                 type="button"
@@ -325,16 +334,60 @@ export default function App() {
           </div>
         )}
 
-        {/* Authenticated Workspace Toolbar: Claim Selector + Identity & Demo Switcher */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          {section === 'workspace' ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {claims.length === 0 ? (
-                <div className="text-xs text-slate-500 py-1">
-                  No linked claims found for <span className="font-mono">{authUser.email}</span>.
+        {/* Reviewer Dashboard Summary Cards (Top of Page for Reviewers) */}
+        {authUser.role === 'reviewer' && section === 'workspace' && (() => {
+          const humanReviewCount = claims.filter((c) => c.status === 'Human Review' || c.status === 'AI Triage' || c.status === 'Intake').length;
+          const queryRaisedCount = claims.filter((c) => c.status === 'Query Raised').length;
+          const approvedCount = claims.filter((c) => c.status === 'Approved').length;
+          const rejectedCount = claims.filter((c) => c.status === 'Rejected').length;
+          return (
+            <section className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+                <div className="text-xs text-slate-500 font-medium">Human Review</div>
+                <div className="text-2xl font-bold font-mono text-[#0F766E] mt-1">
+                  {humanReviewCount}
                 </div>
-              ) : (
-                claims.map((c) => {
+                <div className="text-[11px] text-slate-500 mt-0.5">Pending TPA adjudication</div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+                <div className="text-xs text-slate-500 font-medium">Query Raised</div>
+                <div className="text-2xl font-bold font-mono text-[#D97706] mt-1">
+                  {queryRaisedCount}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Waiting on hospital desk</div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+                <div className="text-xs text-slate-500 font-medium">Approved</div>
+                <div className="text-2xl font-bold font-mono text-[#16A34A] mt-1">
+                  {approvedCount}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Cleared for settlement</div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+                <div className="text-xs text-slate-500 font-medium">Rejected</div>
+                <div className="text-2xl font-bold font-mono text-[#DC2626] mt-1">
+                  {rejectedCount}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Under policy exclusion</div>
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* Authenticated Workspace Toolbar: Clean Responsive Claims Grid */}
+        {section === 'workspace' ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+              <span>Available Claims ({claims.length})</span>
+              <span className="text-slate-400 font-normal">Click a claim card to inspect and adjudicate</span>
+            </div>
+            {claims.length === 0 ? (
+              <div className="text-xs text-slate-500 py-4 text-center">
+                No linked claims found for <span className="font-mono">{authUser.email}</span>.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                {claims.map((c) => {
                   const isSelected = activeClaim && c.id === activeClaim.id;
                   const st = getStatusStyle(c.status);
                   return (
@@ -342,65 +395,47 @@ export default function App() {
                       key={c.id}
                       type="button"
                       onClick={() => setSelectedClaimId(c.id)}
-                      className={`text-left px-3.5 py-2 rounded-lg border transition-colors cursor-pointer ${
+                      className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
                         isSelected
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50/70 text-slate-800 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-slate-900/20'
+                          : 'bg-slate-50/80 text-slate-900 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
                       }`}
                     >
-                      <div className="flex items-center gap-2 text-xs">
+                      <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
                         <span className="font-mono font-semibold">{c.claimNumber}</span>
-                        <span aria-hidden="true" className="opacity-40">
-                          ·
-                        </span>
                         <span
-                          className={`font-medium ${
-                            isSelected ? 'text-emerald-300' : st.textColor
+                          className={`font-medium px-2 py-0.5 rounded text-[10px] ${
+                            isSelected ? 'bg-white/20 text-white' : 'bg-white border border-slate-200 ' + st.textColor
                           }`}
                         >
                           {st.label}
                         </span>
                       </div>
                       <div
-                        className={`text-xs mt-0.5 truncate max-w-[200px] ${
-                          isSelected ? 'text-slate-300' : 'text-slate-500'
+                        className={`text-xs font-semibold truncate ${
+                          isSelected ? 'text-slate-100' : 'text-slate-900'
                         }`}
                       >
-                        {c.patientName} · {formatINR(c.claimedAmount)}
+                        {c.patientName}
+                      </div>
+                      <div
+                        className={`text-[11px] font-mono tabular-nums mt-1 ${
+                          isSelected ? 'text-emerald-300' : 'text-slate-600'
+                        }`}
+                      >
+                        {formatINR(c.claimedAmount)}
                       </div>
                     </button>
                   );
-                })
-              )}
-            </div>
-          ) : (
-            <div className="text-xs text-slate-600">
-              Viewing <span className="font-semibold text-slate-900">{section === 'guidelines' ? 'Guidelines & Rules' : 'Audit Trail'}</span>
-            </div>
-          )}
-
-          {/* Signed-in Account */}
-          <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto shrink-0">
-            <div className="text-xs text-right">
-              <div className="font-semibold text-slate-900">{authUser.name}</div>
-              <div className="text-slate-500">
-                {getRoleDisplayName(authUser.role)} ·{' '}
-                <span className="font-mono">{authUser.email}</span>
+                })}
               </div>
-            </div>
-
-            {authUser.role === 'hospital' && (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
-              </button>
             )}
           </div>
-        </div>
+        ) : (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-600">
+            Viewing <span className="font-semibold text-slate-900">{section === 'guidelines' ? 'Guidelines & Rules' : 'Audit Trail'}</span>
+          </div>
+        )}
 
         {loading ? (
           <div className="space-y-4">
