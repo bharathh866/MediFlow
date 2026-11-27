@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Loader2, ScanEye, Upload, X } from 'lucide-react';
 import { ClaimRecord } from '../types';
+import { authFetch } from '../utils/api';
 import { SAMPLE_DOCUMENTS } from '../utils/formatters';
 
 interface NewClaimModalProps {
@@ -17,6 +18,7 @@ export const NewClaimModal: React.FC<NewClaimModalProps> = ({
   onError,
 }) => {
   const [patientName, setPatientName] = useState('');
+  const [patientEmail, setPatientEmail] = useState('');
   const [policyNumber, setPolicyNumber] = useState('POL-SH-558120');
   const [hospitalName, setHospitalName] = useState('Metro Heart & Multispecialty Hospital');
   const [diagnosis, setDiagnosis] = useState('');
@@ -41,6 +43,7 @@ export const NewClaimModal: React.FC<NewClaimModalProps> = ({
     try {
       const formData = new FormData();
       if (patientName.trim()) formData.append('patientName', patientName.trim());
+      if (patientEmail.trim()) formData.append('patientEmail', patientEmail.trim());
       if (policyNumber.trim()) formData.append('policyNumber', policyNumber.trim());
       if (hospitalName.trim()) formData.append('hospitalName', hospitalName.trim());
       if (diagnosis.trim()) formData.append('diagnosis', diagnosis.trim());
@@ -54,7 +57,7 @@ export const NewClaimModal: React.FC<NewClaimModalProps> = ({
         formData.append('samplePath', selectedSamplePath);
       }
 
-      const res = await fetch('/api/claims', {
+      const res = await authFetch('/api/claims', {
         method: 'POST',
         body: formData,
       });
@@ -159,6 +162,18 @@ export const NewClaimModal: React.FC<NewClaimModalProps> = ({
                 value={patientName}
                 onChange={(e) => setPatientName(e.target.value)}
                 placeholder="Auto-extracted from scan"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Patient Email (Optional, links to patient login)
+              </label>
+              <input
+                type="email"
+                value={patientEmail}
+                onChange={(e) => setPatientEmail(e.target.value)}
+                placeholder="patient@example.com"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30"
               />
             </div>

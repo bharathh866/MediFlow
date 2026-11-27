@@ -9,6 +9,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ClaimDocument, ClaimRecord, DocType } from '../types';
+import { authFetch } from '../utils/api';
 import { formatDateTime, formatINR, SAMPLE_DOCUMENTS } from '../utils/formatters';
 
 interface HospitalDeskViewProps {
@@ -64,7 +65,7 @@ export const HospitalDeskView: React.FC<HospitalDeskViewProps> = ({
         formData.append('rawText', rawText.trim());
       }
 
-      const res = await fetch(`/api/claims/${encodeURIComponent(claim.id)}/documents`, {
+      const res = await authFetch(`/api/claims/${encodeURIComponent(claim.id)}/documents`, {
         method: 'POST',
         body: formData,
       });
@@ -89,7 +90,7 @@ export const HospitalDeskView: React.FC<HospitalDeskViewProps> = ({
   async function handleRunAudit() {
     setIsAuditing(true);
     try {
-      const res = await fetch(`/api/claims/${encodeURIComponent(claim.id)}/audit`, {
+      const res = await authFetch(`/api/claims/${encodeURIComponent(claim.id)}/audit`, {
         method: 'POST',
       });
       const data = await res.json();

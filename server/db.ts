@@ -7,9 +7,11 @@ import {
 } from '../src/types.ts';
 import {
   SEED_CLAIMS,
+  SEED_DEMO_USERS,
   SEED_LOS_GUIDELINES,
   SEED_POLICY_CLAUSES,
 } from './seedData.ts';
+import { StoredUser } from './auth.ts';
 
 class ClearWardStore {
   private client: MongoClient | null = null;
@@ -23,6 +25,7 @@ class ClearWardStore {
   private memClauses: PolicyClauseRule[] = [];
   private memLosGuidelines: LosGuidelineRule[] = [];
   private memAuditEvents: AuditEvent[] = [];
+  private memUsers: StoredUser[] = [];
 
   async init(): Promise<void> {
     const uri = process.env.MONGODB_URI?.trim();
@@ -76,6 +79,7 @@ class ClearWardStore {
     this.memAuditEvents = SEED_CLAIMS.flatMap((c) => c.auditTrail).sort((a, b) =>
       b.timestamp.localeCompare(a.timestamp)
     );
+    this.memUsers = structuredClone(SEED_DEMO_USERS);
   }
 
   private async seedMongoIfEmpty(): Promise<void> {
@@ -84,11 +88,14 @@ class ClearWardStore {
     const clausesCol = this.db.collection<PolicyClauseRule>('policy_clauses');
     const losCol = this.db.collection<LosGuidelineRule>('los_guidelines');
     const auditCol = this.db.collection<AuditEvent>('audit_events');
+    const usersCol = this.db.collection<StoredUser>('users');
 
     await claimsCol.createIndex({ id: 1 }, { unique: true });
     await clausesCol.createIndex({ clauseId: 1 }, { unique: true });
     await losCol.createIndex({ id: 1 }, { unique: true });
     await auditCol.createIndex({ timestamp: -1 });
+    await usersCol.createIndex({ id: 1 }, { unique: true });
+    await usersCol.createIndex({ email: 1 }, { unique: true });
 
     const existingClaims = await claimsCol.countDocuments();
     if (existingClaims === 0) {
@@ -105,6 +112,10 @@ class ClearWardStore {
     const existingLos = await losCol.countDocuments();
     if (existingLos === 0) {
       await losCol.insertMany(structuredClone(SEED_LOS_GUIDELINES));
+    }
+    const existingUsers = await usersCol.countDocuments();
+    if (existingUsers === 0) {
+      await usersCol.insertMany(structuredClone(SEED_DEMO_USERS));
     }
   }
 
@@ -216,6 +227,51 @@ class ClearWardStore {
         .toArray();
     }
     return this.memLosGuidelines;
+  }
+
+  async findUserByEmail(email: string): Promise<StoredUser | null> {
+    const normalized = String(email).trim().toLowerCase();
+    if (this.storageMode === 'mongodb' && this.db) {
+      const user = await this.db
+        .collection<StoredUser>('users')
+        .findOne({ email: { $eq: normalized } }, { projection: { _id: 0 } });
+      return user ?? null;
+    }
+    return this.memUsers.find((u) => u.email.toLowerCase() === normalized) ?? null;
+  }
+
+  async findUserById(id: string): Promise<StoredUser | null> {
+    const safeId = String(id).trim();
+    if (this.storageMode === 'mongodb' && this.db) {
+      const user = await this.db
+        .collection<StoredUser>('users')
+        .findOne({ id: { $eq: safeId } }, { projection: { _id: 0 } });
+      return user ?? null;
+    }
+    return this.memUsers.find((u) => u.id === safeId) ?? null;
+  }
+
+  async createUser(user: StoredUser): Promise<StoredUser> {
+    const normalizedUser: StoredUser = {
+      ...structuredClone(user),
+      email: user.email.trim().toLowerCase(),
+    };
+    if (this.storageMode === 'mongodb' && this.db) {
+      await this.db.collection<StoredUser>('users').insertOne(normalizedUser);
+      return normalizedUser;
+    }
+    this.memUsers.push(normalizedUser);
+    return normalizedUser;
+  }
+
+  async listDemoUsers(): Promise<StoredUser[]> {
+    if (this.storageMode === 'mongodb' && this.db) {
+      return await this.db
+        .collection<StoredUser>('users')
+        .find({ isDemo: { $eq: true } }, { projection: { _id: 0 } })
+        .toArray();
+    }
+    return this.memUsers.filter((u) => Boolean(u.isDemo));
   }
 }
 

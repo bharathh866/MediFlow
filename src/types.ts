@@ -114,6 +114,7 @@ export interface ClaimRecord {
   id: string;
   claimNumber: string;
   patientName: string;
+  patientEmail?: string;
   patientAge: number;
   patientGender: string;
   policyNumber: string;
@@ -177,4 +178,23 @@ export interface HealthStatus {
   dbName: string;
   hasGeminiKey: boolean;
   mongoNote?: string | null;
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: RoleView;
+  hospitalName?: string;
+  linkedPolicyNumbers: string[];
+  isDemo?: boolean;
+  createdAt: string;
+}
+
+export interface DemoAccountSummary {
+  id: string;
+  name: string;
+  email: string;
+  role: RoleView;
+  subtitle: string;
 }

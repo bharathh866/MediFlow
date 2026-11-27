@@ -1,9 +1,19 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
+import {
+  canAccessClaim,
+  hashPassword,
+  SafeAuthUser,
+  signSessionToken,
+  StoredUser,
+  toSafeUser,
+  verifyPassword,
+  verifySessionToken,
+} from './server/auth.ts';
 import { dbStore } from './server/db.ts';
 import {
   answerPatientClaimQuery,
@@ -19,7 +29,12 @@ import {
   ClaimRecord,
   ClaimStatus,
   DocType,
+  RoleView,
 } from './src/types.ts';
+
+interface AuthenticatedRequest extends Request {
+  user?: SafeAuthUser;
+}
 
 const PORT = 3000;
 const SAMPLES_DIR = path.resolve(process.cwd(), 'src', 'assets', 'images');
@@ -84,6 +99,47 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
+  async function requireAuth(
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    const header = req.headers.authorization;
+    if (!header || !header.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
+      return;
+    }
+    const token = header.slice('Bearer '.length).trim();
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+      return;
+    }
+    const storedUser = await dbStore.findUserById(payload.sub);
+    if (!storedUser) {
+      res.status(401).json({ error: 'User account not found.' });
+      return;
+    }
+    req.user = toSafeUser(storedUser);
+    next();
+  }
+
+  function requireRole(...roles: RoleView[]) {
+    return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+      if (!req.user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      if (!roles.includes(req.user.role)) {
+        res.status(403).json({
+          error: `Access denied. This action requires ${roles.join(' or ')} permissions.`,
+        });
+        return;
+      }
+      next();
+    };
+  }
+
   app.get('/api/health', (_req: Request, res: Response) => {
     const status = dbStore.getStatus();
     const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -96,20 +152,153 @@ async function startServer() {
     });
   });
 
-  app.get('/api/claims', async (_req: Request, res: Response) => {
+  // Public Authentication Endpoints
+  app.get('/api/auth/demo-accounts', async (_req: Request, res: Response) => {
     try {
-      const claims = await dbStore.listClaims();
-      res.json({ claims });
+      const demos = await dbStore.listDemoUsers();
+      res.json({
+        accounts: demos.map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          subtitle: u.subtitle || u.role,
+        })),
+      });
     } catch (err) {
       res.status(500).json({ error: getErrorMessage(err) });
     }
   });
 
-  app.get('/api/claims/:id', async (req: Request, res: Response) => {
+  app.post('/api/auth/signup', async (req: Request, res: Response) => {
+    try {
+      const { name, email, password, role, policyNumber, hospitalName } = req.body as {
+        name?: string;
+        email?: string;
+        password?: string;
+        role?: RoleView;
+        policyNumber?: string;
+        hospitalName?: string;
+      };
+
+      const cleanName = name?.trim();
+      const cleanEmail = email?.trim().toLowerCase();
+      if (!cleanName || !cleanEmail || !cleanEmail.includes('@')) {
+        res.status(400).json({ error: 'Valid full name and email address are required.' });
+        return;
+      }
+      if (!password || password.length < 6) {
+        res.status(400).json({ error: 'Password must be at least 6 characters.' });
+        return;
+      }
+      const allowedRoles: RoleView[] = ['patient', 'hospital', 'reviewer'];
+      const chosenRole: RoleView = role && allowedRoles.includes(role) ? role : 'patient';
+
+      const existing = await dbStore.findUserByEmail(cleanEmail);
+      if (existing) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+
+      const passwordHash = await hashPassword(password);
+      const linkedPolicies = policyNumber?.trim() ? [policyNumber.trim().toUpperCase()] : [];
+      const newUser: StoredUser = {
+        id: `usr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        email: cleanEmail,
+        passwordHash,
+        role: chosenRole,
+        hospitalName: chosenRole === 'hospital' ? hospitalName?.trim() || 'Network Hospital Desk' : undefined,
+        linkedPolicyNumbers: linkedPolicies,
+        isDemo: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      await dbStore.createUser(newUser);
+      const safeUser = toSafeUser(newUser);
+      const token = signSessionToken(safeUser);
+      res.status(201).json({ token, user: safeUser });
+    } catch (err) {
+      res.status(500).json({ error: getErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
+    try {
+      const { email, password } = req.body as { email?: string; password?: string };
+      const cleanEmail = email?.trim().toLowerCase();
+      if (!cleanEmail || !password) {
+        res.status(400).json({ error: 'Email and password are required.' });
+        return;
+      }
+
+      const user = await dbStore.findUserByEmail(cleanEmail);
+      if (!user || !user.passwordHash) {
+        res.status(401).json({
+          error: user?.isDemo
+            ? 'This is a demo account. Use the Quick Demo Switcher below to sign in.'
+            : 'Invalid email or password.',
+        });
+        return;
+      }
+
+      const valid = await verifyPassword(password, user.passwordHash);
+      if (!valid) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      const safeUser = toSafeUser(user);
+      const token = signSessionToken(safeUser);
+      res.json({ token, user: safeUser });
+    } catch (err) {
+      res.status(500).json({ error: getErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/auth/demo', async (req: Request, res: Response) => {
+    try {
+      const { userId } = req.body as { userId?: string };
+      if (!userId) {
+        res.status(400).json({ error: 'Demo userId is required.' });
+        return;
+      }
+      const user = await dbStore.findUserById(userId);
+      if (!user || !user.isDemo) {
+        res.status(404).json({ error: 'Demo account not found.' });
+        return;
+      }
+      const safeUser = toSafeUser(user);
+      const token = signSessionToken(safeUser);
+      res.json({ token, user: safeUser });
+    } catch (err) {
+      res.status(500).json({ error: getErrorMessage(err) });
+    }
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    res.json({ user: req.user });
+  });
+
+  app.get('/api/claims', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const allClaims = await dbStore.listClaims();
+      const visibleClaims = allClaims.filter((c) => canAccessClaim(req.user!, c));
+      res.json({ claims: visibleClaims });
+    } catch (err) {
+      res.status(500).json({ error: getErrorMessage(err) });
+    }
+  });
+
+  app.get('/api/claims/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const claim = await dbStore.getClaimById(String(req.params.id));
       if (!claim) {
         res.status(404).json({ error: 'Claim not found' });
+        return;
+      }
+      if (!canAccessClaim(req.user!, claim)) {
+        res.status(403).json({ error: 'You do not have permission to view this claim.' });
         return;
       }
       res.json({ claim });
@@ -118,7 +307,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/guidelines', async (_req: Request, res: Response) => {
+  app.get('/api/guidelines', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const [policyClauses, losGuidelines] = await Promise.all([
         dbStore.listPolicyClauses(),
@@ -130,18 +319,28 @@ async function startServer() {
     }
   });
 
-  app.get('/api/audit-logs', async (req: Request, res: Response) => {
-    try {
-      const claimId = typeof req.query.claimId === 'string' ? req.query.claimId : undefined;
-      const auditEvents = await dbStore.listAuditEvents(claimId);
-      res.json({ auditEvents });
-    } catch (err) {
-      res.status(500).json({ error: getErrorMessage(err) });
+  app.get(
+    '/api/audit-logs',
+    requireAuth,
+    requireRole('hospital', 'reviewer'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const claimId = typeof req.query.claimId === 'string' ? req.query.claimId : undefined;
+        const auditEvents = await dbStore.listAuditEvents(claimId);
+        res.json({ auditEvents });
+      } catch (err) {
+        res.status(500).json({ error: getErrorMessage(err) });
+      }
     }
-  });
+  );
 
-  // Create a brand new claim (supports Vision OCR extraction from uploaded file, sample image, or raw text)
-  app.post('/api/claims', upload.single('file'), async (req: Request, res: Response) => {
+  // Create a brand new claim (Hospital Desk only)
+  app.post(
+    '/api/claims',
+    requireAuth,
+    requireRole('hospital'),
+    upload.single('file'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const body = req.body as Record<string, string | undefined>;
       let base64Data: string | undefined;
@@ -248,6 +447,7 @@ async function startServer() {
         id: claimId,
         claimNumber,
         patientName: body.patientName?.trim() || extracted?.patientName || 'New Cashless Patient',
+        patientEmail: body.patientEmail?.trim().toLowerCase() || undefined,
         patientAge: Number(body.patientAge) || extracted?.patientAge || 45,
         patientGender: body.patientGender?.trim() || extracted?.patientGender || 'Male',
         policyNumber: body.policyNumber?.trim() || 'POL-CW-882310',
@@ -312,7 +512,7 @@ async function startServer() {
             claimNumber,
             timestamp: now,
             actorRole: 'Hospital Desk',
-            actorName: 'Hospital Intake Coordinator',
+            actorName: req.user?.name || 'Hospital Intake Coordinator',
             action: extracted
               ? `Created Claim via Vision OCR (${extracted.docType})`
               : 'Created New Cashless Claim',
@@ -373,8 +573,13 @@ async function startServer() {
     }
   });
 
-  // Upload & Vision-OCR extract an additional document onto an existing claim
-  app.post('/api/claims/:id/documents', upload.single('file'), async (req: Request, res: Response) => {
+  // Upload & Vision-OCR extract an additional document onto an existing claim (Hospital Desk only)
+  app.post(
+    '/api/claims/:id/documents',
+    requireAuth,
+    requireRole('hospital'),
+    upload.single('file'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const claim = await dbStore.getClaimById(String(req.params.id));
       if (!claim) {
@@ -472,7 +677,7 @@ async function startServer() {
         claimNumber: claim.claimNumber,
         timestamp: now,
         actorRole: 'Hospital Desk',
-        actorName: 'Hospital Insurance Desk',
+        actorName: req.user?.name || 'Hospital Insurance Desk',
         action: `Uploaded & Extracted ${newDoc.docType}`,
         rationale: `OCR Confidence ${newDoc.ocrConfidence}% — ${newDoc.rawSummary}`,
         citedClauses: [],
@@ -512,8 +717,12 @@ async function startServer() {
     }
   });
 
-  // Re-run full Gemini Policy, LOS & Billing Audit
-  app.post('/api/claims/:id/audit', async (req: Request, res: Response) => {
+  // Re-run full Gemini Policy, LOS & Billing Audit (Hospital or Reviewer)
+  app.post(
+    '/api/claims/:id/audit',
+    requireAuth,
+    requireRole('hospital', 'reviewer'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const claim = await dbStore.getClaimById(String(req.params.id));
       if (!claim) {
@@ -573,8 +782,12 @@ async function startServer() {
     }
   });
 
-  // Human Reviewer Adjudication (Approve / Query / Reject)
-  app.post('/api/claims/:id/decision', async (req: Request, res: Response) => {
+  // Human Reviewer Adjudication (Approve / Query / Reject — Reviewer role only)
+  app.post(
+    '/api/claims/:id/decision',
+    requireAuth,
+    requireRole('reviewer'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const claim = await dbStore.getClaimById(String(req.params.id));
       if (!claim) {
@@ -582,12 +795,12 @@ async function startServer() {
         return;
       }
 
-      const { decision, rationale, reviewerName, adjustedAdmissibleAmount } = req.body as {
+      const { decision, rationale, adjustedAdmissibleAmount } = req.body as {
         decision: 'Approve' | 'Query' | 'Reject';
         rationale?: string;
-        reviewerName?: string;
         adjustedAdmissibleAmount?: number;
       };
+      const verifiedReviewerName = req.user!.name;
 
       if (!['Approve', 'Query', 'Reject'].includes(decision)) {
         res.status(400).json({ error: 'Decision must be Approve, Query, or Reject.' });
@@ -622,7 +835,7 @@ async function startServer() {
         claim.patientPlainSummary = {
           ...claim.patientPlainSummary,
           headline: `Approved: ₹${claim.admissibleAmount.toLocaleString('en-IN')} cleared for cashless discharge.`,
-          coverageSummary: `Your claim has been approved by our medical reviewer (${reviewerName || 'Dr. Kavita Rao'}).`,
+          coverageSummary: `Your claim has been approved by our medical reviewer (${verifiedReviewerName}).`,
           whatYouOwe: `Estimated patient payable at discharge counter is ₹${claim.estimatedPatientOwed.toLocaleString('en-IN')}.`,
           missingOrPending: [],
           nextStep: 'Visit the hospital discharge desk to complete sign-off.',
@@ -663,7 +876,7 @@ async function startServer() {
         claimNumber: claim.claimNumber,
         timestamp: now,
         actorRole: 'TPA Reviewer',
-        actorName: reviewerName?.trim() || 'Dr. Kavita Rao (Claims MD)',
+        actorName: verifiedReviewerName,
         action:
           decision === 'Approve'
             ? `Approved Cashless Settlement (₹${claim.admissibleAmount.toLocaleString('en-IN')})`
@@ -685,12 +898,19 @@ async function startServer() {
     }
   });
 
-  // Multilingual Voice & Text Status Copilot (Transcribe -> Grounded Claim Q&A -> TTS WAV)
-  app.post('/api/claims/:id/voice-query', async (req: Request, res: Response) => {
+  // Multilingual Voice & Text Status Copilot (Authenticated owner, hospital, or reviewer)
+  app.post(
+    '/api/claims/:id/voice-query',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const claim = await dbStore.getClaimById(String(req.params.id));
       if (!claim) {
         res.status(404).json({ error: 'Claim not found' });
+        return;
+      }
+      if (!canAccessClaim(req.user!, claim)) {
+        res.status(403).json({ error: 'You do not have permission to query this claim.' });
         return;
       }
 

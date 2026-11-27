@@ -1,4 +1,49 @@
 import { ClaimRecord, LosGuidelineRule, PolicyClauseRule } from '../src/types.ts';
+import { StoredUser } from './auth.ts';
+
+export const SEED_DEMO_USERS: StoredUser[] = [
+  {
+    id: 'demo-hospital',
+    name: 'Metro Heart Billing Desk',
+    email: 'desk@metroheart.demo',
+    role: 'hospital',
+    hospitalName: 'Metro Heart & Multispecialty Hospital',
+    linkedPolicyNumbers: [],
+    isDemo: true,
+    subtitle: 'Hospital Intake & Vision OCR',
+    createdAt: '2026-11-20T08:00:00Z',
+  },
+  {
+    id: 'demo-reviewer',
+    name: 'Dr. Kavita Rao (Claims MD)',
+    email: 'kavita.rao@apexhealth.demo',
+    role: 'reviewer',
+    linkedPolicyNumbers: [],
+    isDemo: true,
+    subtitle: 'TPA Adjudication & Audit',
+    createdAt: '2026-11-20T08:00:00Z',
+  },
+  {
+    id: 'demo-patient-rajesh',
+    name: 'Rajesh Verma',
+    email: 'rajesh.verma@patient.demo',
+    role: 'patient',
+    linkedPolicyNumbers: ['POL-SH-992410'],
+    isDemo: true,
+    subtitle: 'Patient · CLM-2026-8412 (PTCA)',
+    createdAt: '2026-11-23T10:00:00Z',
+  },
+  {
+    id: 'demo-patient-meera',
+    name: 'Meera Krishnan',
+    email: 'meera.krishnan@patient.demo',
+    role: 'patient',
+    linkedPolicyNumbers: ['POL-NV-441082'],
+    isDemo: true,
+    subtitle: 'Patient · CLM-2026-8390 (Query)',
+    createdAt: '2026-11-24T11:00:00Z',
+  },
+];
 
 export const SEED_POLICY_CLAUSES: PolicyClauseRule[] = [
   {
@@ -141,6 +186,7 @@ export const SEED_CLAIMS: ClaimRecord[] = [
     id: 'claim-8412',
     claimNumber: 'CLM-2026-8412',
     patientName: 'Rajesh Verma',
+    patientEmail: 'rajesh.verma@patient.demo',
     patientAge: 58,
     patientGender: 'Male',
     policyNumber: 'POL-SH-992410',
@@ -384,6 +430,7 @@ export const SEED_CLAIMS: ClaimRecord[] = [
     id: 'claim-8390',
     claimNumber: 'CLM-2026-8390',
     patientName: 'Meera Krishnan',
+    patientEmail: 'meera.krishnan@patient.demo',
     patientAge: 47,
     patientGender: 'Female',
     policyNumber: 'POL-NV-441082',
@@ -571,6 +618,7 @@ export const SEED_CLAIMS: ClaimRecord[] = [
     id: 'claim-8455',
     claimNumber: 'CLM-2026-8455',
     patientName: 'Arjun Nair',
+    patientEmail: 'arjun.nair@patient.demo',
     patientAge: 34,
     patientGender: 'Male',
     policyNumber: 'POL-MC-774120',
@@ -743,6 +791,7 @@ export const SEED_CLAIMS: ClaimRecord[] = [
     id: 'claim-8310',
     claimNumber: 'CLM-2026-8310',
     patientName: 'Lakshmi Narayanan',
+    patientEmail: 'lakshmi.narayanan@patient.demo',
     patientAge: 66,
     patientGender: 'Female',
     policyNumber: 'POL-SR-103945',

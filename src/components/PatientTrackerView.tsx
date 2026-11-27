@@ -9,6 +9,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { ClaimRecord } from '../types';
+import { authFetch } from '../utils/api';
 import { formatINR } from '../utils/formatters';
 
 interface PatientTrackerViewProps {
@@ -98,7 +99,7 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
   }) {
     setIsSending(true);
     try {
-      const res = await fetch(`/api/claims/${encodeURIComponent(claim.id)}/voice-query`, {
+      const res = await authFetch(`/api/claims/${encodeURIComponent(claim.id)}/voice-query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

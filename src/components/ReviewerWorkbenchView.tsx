@@ -8,22 +8,24 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import { ClaimRecord } from '../types';
+import { AuthUser, ClaimRecord } from '../types';
+import { authFetch } from '../utils/api';
 import { formatDateTime, formatINR, getStatusStyle } from '../utils/formatters';
 
 interface ReviewerWorkbenchViewProps {
   claim: ClaimRecord;
+  currentUser: AuthUser;
   onClaimUpdated: (updated: ClaimRecord) => void;
   onError: (msg: string) => void;
 }
 
 export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
   claim,
+  currentUser,
   onClaimUpdated,
   onError,
 }) => {
   const [rationale, setRationale] = useState('');
-  const [reviewerName, setReviewerName] = useState('Dr. Kavita Rao (Claims MD)');
   const [adjustedAmount, setAdjustedAmount] = useState<string>(String(claim.admissibleAmount));
   const [submittingDecision, setSubmittingDecision] = useState<string | null>(null);
 
@@ -42,13 +44,12 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
     setSubmittingDecision(decision);
     try {
       const parsedAmount = Number(adjustedAmount);
-      const res = await fetch(`/api/claims/${encodeURIComponent(claim.id)}/decision`, {
+      const res = await authFetch(`/api/claims/${encodeURIComponent(claim.id)}/decision`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           decision,
           rationale: rationale.trim(),
-          reviewerName: reviewerName.trim(),
           adjustedAdmissibleAmount: Number.isFinite(parsedAmount) ? parsedAmount : undefined,
         }),
       });
@@ -330,14 +331,11 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Reviewer
+                    Authenticated Reviewer
                   </label>
-                  <input
-                    type="text"
-                    value={reviewerName}
-                    onChange={(e) => setReviewerName(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30"
-                  />
+                  <div className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium truncate">
+                    {currentUser.name}
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
