@@ -80,7 +80,17 @@ function resolveSafeSampleImage(samplePath: string): { buffer: Buffer; mimeType:
 }
 
 function getErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
+  if (err instanceof Error) {
+    try {
+      const parsed = JSON.parse(err.message) as { error?: { message?: string } };
+      if (parsed?.error?.message) {
+        return parsed.error.message;
+      }
+    } catch {
+      // Not a JSON-wrapped error message
+    }
+    return err.message;
+  }
   return 'Unexpected server error';
 }
 

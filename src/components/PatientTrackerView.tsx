@@ -142,10 +142,13 @@ export const PatientTrackerView: React.FC<PatientTrackerViewProps> = ({ claim, o
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : 'audio/mp4';
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(
+        (m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)
+      );
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+      const mimeType = (recorder.mimeType || preferredMime || 'audio/webm').split(';')[0].trim();
       chunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {

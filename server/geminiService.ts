@@ -10,7 +10,7 @@ import {
   PolicyClauseRule,
 } from '../src/types.ts';
 
-function getAiClient(): GoogleGenAI {
+function getAiClient(apiVersion?: 'v1' | 'v1beta'): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error(
@@ -19,12 +19,35 @@ function getAiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
+    ...(apiVersion ? { apiVersion } : {}),
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient =
+        msg.includes('503') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.includes('429') ||
+        msg.includes('high demand');
+      if (!isTransient || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, attempt * 800));
+    }
+  }
+  throw lastError;
 }
 
 export interface ExtractedDocumentResult {
@@ -353,24 +376,60 @@ export async function transcribeAudioQuery(
   base64Audio: string,
   mimeType: string
 ): Promise<string> {
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-3.5-transcribe',
-    contents: {
-      parts: [
-        {
-          inlineData: {
-            mimeType,
-            data: base64Audio,
-          },
+  const cleanMimeType = mimeType.split(';')[0].trim() || 'audio/webm';
+  const audioContents = {
+    parts: [
+      {
+        inlineData: {
+          mimeType: cleanMimeType,
+          data: base64Audio,
         },
-        {
-          text: 'Transcribe this patient or family member voice query accurately in the spoken language.',
-        },
-      ],
-    },
-  });
-  return (response.text ?? '').trim();
+      },
+      {
+        text: 'Transcribe this patient or family member voice query accurately in the spoken language. Return only the spoken words.',
+      },
+    ],
+  };
+
+  const betaAi = getAiClient('v1beta');
+  try {
+    const response = await withTransientRetry(() =>
+      betaAi.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: audioContents,
+      })
+    );
+    return (response.text ?? '').trim();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const shouldFallback =
+      msg.includes('404') ||
+      msg.includes('NOT_FOUND') ||
+      msg.includes('not found') ||
+      msg.includes('503') ||
+      msg.includes('UNAVAILABLE');
+    if (!shouldFallback) {
+      throw err;
+    }
+    const defaultAi = getAiClient();
+    try {
+      const fallbackResponse = await withTransientRetry(() =>
+        defaultAi.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: audioContents,
+        })
+      );
+      return (fallbackResponse.text ?? '').trim();
+    } catch {
+      const liteResponse = await withTransientRetry(() =>
+        defaultAi.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents: audioContents,
+        })
+      );
+      return (liteResponse.text ?? '').trim();
+    }
+  }
 }
 
 export async function answerPatientClaimQuery(
@@ -397,21 +456,41 @@ CLAIM DATA:
 PATIENT QUESTION:
 "${question}"`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          answerText: { type: Type.STRING },
-          citedClauses: { type: Type.ARRAY, items: { type: Type.STRING } },
-        },
-        required: ['answerText', 'citedClauses'],
+  const requestConfig = {
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        answerText: { type: Type.STRING },
+        citedClauses: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
+      required: ['answerText', 'citedClauses'],
     },
-  });
+  };
+
+  let response;
+  try {
+    response = await withTransientRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: requestConfig,
+      })
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand')) {
+      response = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents: prompt,
+          config: requestConfig,
+        })
+      );
+    } else {
+      throw err;
+    }
+  }
 
   const parsed = JSON.parse((response.text ?? '{}').trim()) as {
     answerText: string;
@@ -427,32 +506,34 @@ export async function synthesizeSpeechResponse(
   text: string,
   language: string
 ): Promise<string | null> {
-  const ai = getAiClient();
+  const betaAi = getAiClient('v1beta');
   try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text,
-              speechMetadata: {
-                style: `Calm, clear, reassuring hospital claim coordinator speaking in ${language}`,
+    const response = await withTransientRetry(() =>
+      betaAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text,
+                speechMetadata: {
+                  style: `Calm, clear, reassuring hospital claim coordinator speaking in ${language}`,
+                },
               },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Kore' },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Kore' },
           },
         },
-      },
-    });
+      })
+    );
     const base64Audio =
       response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data ?? null;
     return base64Audio;
