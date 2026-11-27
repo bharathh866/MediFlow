@@ -535,49 +535,61 @@ async function startServer() {
         updatedAt: now,
       };
 
-      // Immediately run AI audit if we have Gemini configured
-      const [clauses, losGuidelines] = await Promise.all([
-        dbStore.listPolicyClauses(),
-        dbStore.listLosGuidelines(),
-      ]);
-      const audit = await runFullClaimAudit(draftClaim, clauses, losGuidelines);
+      // Immediately run AI audit, while ensuring the claim is always persisted even if AI audit hits a transient error
+      let auditWarning: string | undefined;
+      try {
+        const [clauses, losGuidelines] = await Promise.all([
+          dbStore.listPolicyClauses(),
+          dbStore.listLosGuidelines(),
+        ]);
+        const audit = await runFullClaimAudit(draftClaim, clauses, losGuidelines);
 
-      const nextStatus: ClaimStatus =
-        audit.missingDocuments.length > 0 && audit.aiRecommendation === 'Query'
-          ? 'Query Raised'
-          : 'Human Review';
+        const nextStatus: ClaimStatus =
+          audit.missingDocuments.length > 0 && audit.aiRecommendation === 'Query'
+            ? 'Query Raised'
+            : 'Human Review';
 
-      draftClaim.missingDocuments = audit.missingDocuments;
-      draftClaim.clauseEvaluations = audit.clauseEvaluations;
-      draftClaim.losAssessment = audit.losAssessment;
-      draftClaim.billItems = audit.billItems;
-      draftClaim.claimedAmount = audit.claimedAmount;
-      draftClaim.admissibleAmount = audit.admissibleAmount;
-      draftClaim.estimatedPatientOwed = audit.estimatedPatientOwed;
-      draftClaim.aiConfidence = audit.aiConfidence;
-      draftClaim.aiRecommendation = audit.aiRecommendation;
-      draftClaim.pendingAction = audit.pendingAction;
-      draftClaim.delayReason = audit.delayReason;
-      draftClaim.patientPlainSummary = audit.patientPlainSummary;
-      draftClaim.status = nextStatus;
-      draftClaim.currentOwner = nextStatus === 'Query Raised' ? 'Hospital Desk' : 'TPA Reviewer';
+        draftClaim.missingDocuments = audit.missingDocuments;
+        draftClaim.clauseEvaluations = audit.clauseEvaluations;
+        draftClaim.losAssessment = audit.losAssessment;
+        draftClaim.billItems = audit.billItems;
+        draftClaim.claimedAmount = audit.claimedAmount;
+        draftClaim.admissibleAmount = audit.admissibleAmount;
+        draftClaim.estimatedPatientOwed = audit.estimatedPatientOwed;
+        draftClaim.aiConfidence = audit.aiConfidence;
+        draftClaim.aiRecommendation = audit.aiRecommendation;
+        draftClaim.pendingAction = audit.pendingAction;
+        draftClaim.delayReason = audit.delayReason;
+        draftClaim.patientPlainSummary = audit.patientPlainSummary;
+        draftClaim.status = nextStatus;
+        draftClaim.currentOwner = nextStatus === 'Query Raised' ? 'Hospital Desk' : 'TPA Reviewer';
 
-      draftClaim.auditTrail.unshift({
-        id: `aud-${claimId}-2`,
-        claimId,
-        claimNumber,
-        timestamp: new Date().toISOString(),
-        actorRole: 'AI Copilot',
-        actorName: 'ClearWard Audit Engine',
-        action: `Completed Initial Audit (${audit.aiConfidence}% Confidence)`,
-        rationale: audit.pendingAction,
-        citedClauses: audit.clauseEvaluations.map((c) => c.clauseId),
-        previousStatus: 'AI Triage',
-        newStatus: nextStatus,
-      });
+        draftClaim.auditTrail.unshift({
+          id: `aud-${claimId}-2`,
+          claimId,
+          claimNumber,
+          timestamp: new Date().toISOString(),
+          actorRole: 'AI Copilot',
+          actorName: 'ClearWard Audit Engine',
+          action: `Completed Initial Audit (${audit.aiConfidence}% Confidence)`,
+          rationale: audit.pendingAction,
+          citedClauses: audit.clauseEvaluations.map((c) => c.clauseId),
+          previousStatus: 'AI Triage',
+          newStatus: nextStatus,
+        });
+      } catch (auditErr) {
+        const presentTypes = new Set(draftClaim.documents.map((d) => d.docType));
+        draftClaim.missingDocuments = draftClaim.requiredDocuments.filter(
+          (reqDoc) => !presentTypes.has(reqDoc as DocType)
+        );
+        draftClaim.pendingAction = 'Run Completeness & Policy Audit from Hospital Desk';
+        draftClaim.delayReason =
+          'Claim saved successfully; automated AI audit deferred due to temporary service load.';
+        auditWarning = `Claim saved, but AI audit could not finish (${getErrorMessage(auditErr)}). You can re-run the audit from the workspace.`;
+      }
 
       await dbStore.insertClaim(draftClaim);
-      res.status(201).json({ claim: draftClaim });
+      res.status(201).json({ claim: draftClaim, ...(auditWarning ? { warning: auditWarning } : {}) });
     } catch (err) {
       res.status(500).json({ error: getErrorMessage(err) });
     }

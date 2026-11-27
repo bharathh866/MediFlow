@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   BillLineItem,
   ClaimRecord,
@@ -48,6 +48,42 @@ async function withTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Pro
     }
   }
   throw lastError;
+}
+
+async function generateJsonWithFallback(
+  ai: GoogleGenAI,
+  contents: unknown,
+  config: Record<string, unknown>
+) {
+  try {
+    return await withTransientRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: contents as never,
+        config: {
+          ...config,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      })
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const shouldFallback =
+      msg.includes('503') ||
+      msg.includes('UNAVAILABLE') ||
+      msg.includes('429') ||
+      msg.includes('high demand');
+    if (!shouldFallback) {
+      throw err;
+    }
+    return await withTransientRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: contents as never,
+        config,
+      })
+    );
+  }
 }
 
 export interface ExtractedDocumentResult {
@@ -104,51 +140,47 @@ Rules:
 - For itemized bills, extract each line item with a valid category from: "Room & Nursing", "ICU / CCU", "Surgery / Procedure", "Implant / Prosthetic", "Diagnostics & Labs", "Pharmacy & Drugs", "Consumables & PPE".`,
   });
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts },
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          docType: {
-            type: Type.STRING,
-            description:
-              'One of: Handwritten Prescription, Itemized Bill, Discharge Summary, Diagnostic Report, Policy Schedule',
-          },
-          ocrConfidence: { type: Type.INTEGER },
-          rawSummary: { type: Type.STRING },
-          patientName: { type: Type.STRING },
-          patientAge: { type: Type.INTEGER },
-          patientGender: { type: Type.STRING },
-          hospitalName: { type: Type.STRING },
-          diagnosis: { type: Type.STRING },
-          icd10Code: { type: Type.STRING },
-          procedureName: { type: Type.STRING },
-          admissionDate: { type: Type.STRING },
-          dischargeDate: { type: Type.STRING },
-          roomCategory: { type: Type.STRING },
-          doctorName: { type: Type.STRING },
-          medications: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          extractedLineItems: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                description: { type: Type.STRING },
-                category: { type: Type.STRING },
-                billedAmount: { type: Type.NUMBER },
-              },
-              required: ['description', 'category', 'billedAmount'],
+  const response = await generateJsonWithFallback(ai, { parts }, {
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        docType: {
+          type: Type.STRING,
+          description:
+            'One of: Handwritten Prescription, Itemized Bill, Discharge Summary, Diagnostic Report, Policy Schedule',
+        },
+        ocrConfidence: { type: Type.INTEGER },
+        rawSummary: { type: Type.STRING },
+        patientName: { type: Type.STRING },
+        patientAge: { type: Type.INTEGER },
+        patientGender: { type: Type.STRING },
+        hospitalName: { type: Type.STRING },
+        diagnosis: { type: Type.STRING },
+        icd10Code: { type: Type.STRING },
+        procedureName: { type: Type.STRING },
+        admissionDate: { type: Type.STRING },
+        dischargeDate: { type: Type.STRING },
+        roomCategory: { type: Type.STRING },
+        doctorName: { type: Type.STRING },
+        medications: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+        extractedLineItems: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              description: { type: Type.STRING },
+              category: { type: Type.STRING },
+              billedAmount: { type: Type.NUMBER },
             },
+            required: ['description', 'category', 'billedAmount'],
           },
         },
-        required: ['docType', 'ocrConfidence', 'rawSummary', 'medications', 'extractedLineItems'],
       },
+      required: ['docType', 'ocrConfidence', 'rawSummary', 'medications', 'extractedLineItems'],
     },
   });
 
@@ -241,12 +273,9 @@ INSTRUCTIONS:
    - "Approve" only if packet is complete, LOS is within guideline, and confidence >= 85
 6. Write warm, plain-language patientPlainSummary explaining what is covered, what the patient owes, what is missing, and the next step.`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
+  const response = await generateJsonWithFallback(ai, prompt, {
+    responseMimeType: 'application/json',
+    responseSchema: {
         type: Type.OBJECT,
         properties: {
           missingDocuments: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -365,8 +394,7 @@ INSTRUCTIONS:
           'patientPlainSummary',
         ],
       },
-    },
-  });
+    });
 
   const parsed = JSON.parse((response.text ?? '{}').trim()) as FullAuditResult;
   return parsed;

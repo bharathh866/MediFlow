@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,6 +15,7 @@ import { formatDateTime, formatINR, SAMPLE_DOCUMENTS } from '../utils/formatters
 interface HospitalDeskViewProps {
   claim: ClaimRecord;
   onClaimUpdated: (updated: ClaimRecord) => void;
+  onSuccess?: (msg: string) => void;
   onError: (msg: string) => void;
 }
 
@@ -29,6 +30,7 @@ const DOC_TYPES: DocType[] = [
 export const HospitalDeskView: React.FC<HospitalDeskViewProps> = ({
   claim,
   onClaimUpdated,
+  onSuccess,
   onError,
 }) => {
   const [selectedDocType, setSelectedDocType] = useState<DocType>('Diagnostic Report');
@@ -39,6 +41,10 @@ export const HospitalDeskView: React.FC<HospitalDeskViewProps> = ({
   const [isAuditing, setIsAuditing] = useState(false);
   const [activeDocId, setActiveDocId] = useState<string>(claim.documents[0]?.id ?? '');
   const [brokenPreviews, setBrokenPreviews] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setActiveDocId(claim.documents[0]?.id ?? '');
+  }, [claim.id]);
 
   const activeDoc: ClaimDocument | undefined =
     claim.documents.find((d) => d.id === activeDocId) ?? claim.documents[0];
@@ -80,6 +86,9 @@ export const HospitalDeskView: React.FC<HospitalDeskViewProps> = ({
       setSelectedFile(null);
       setSelectedSamplePath('');
       setRawText('');
+      onSuccess?.(
+        `Extracted ${data.document?.docType || 'document'} and updated claim ${data.claim.claimNumber}.`
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Unable to extract document.');
     } finally {
@@ -98,6 +107,9 @@ export const HospitalDeskView: React.FC<HospitalDeskViewProps> = ({
         throw new Error(data.error || 'AI audit failed.');
       }
       onClaimUpdated(data.claim);
+      onSuccess?.(
+        `AI completeness & policy audit completed for ${data.claim.claimNumber} (${data.claim.aiConfidence}% confidence).`
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Unable to complete AI audit.');
     } finally {

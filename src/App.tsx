@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, LogOut, Plus, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, LogOut, Plus, X } from 'lucide-react';
 import { AuditLogView } from './components/AuditLogView';
 import { AuthView } from './components/AuthView';
 import { GuidelinesView } from './components/GuidelinesView';
@@ -43,9 +43,25 @@ export default function App() {
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [loading, setLoading] = useState(false);
-  const [switchingDemo, setSwitchingDemo] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showNewClaimModal, setShowNewClaimModal] = useState(false);
+
+  function showError(msg: string) {
+    setSuccessMsg(null);
+    setErrorMsg(msg);
+  }
+
+  function showSuccess(msg: string) {
+    setErrorMsg(null);
+    setSuccessMsg(msg);
+  }
+
+  useEffect(() => {
+    if (!successMsg) return;
+    const timer = window.setTimeout(() => setSuccessMsg(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [successMsg]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -53,6 +69,7 @@ export default function App() {
       setAuthUser(null);
       setClaims([]);
       setAuditEvents([]);
+      setSuccessMsg(null);
       setErrorMsg('Your session expired. Please sign in again.');
     });
     return () => setUnauthorizedHandler(null);
@@ -121,28 +138,7 @@ export default function App() {
     setAuditEvents([]);
     setSection('workspace');
     setErrorMsg(null);
-  }
-
-  async function handleDemoSwitch(userId: string) {
-    if (!userId) return;
-    setSwitchingDemo(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch('/api/auth/demo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to switch demo account.');
-      }
-      handleAuthenticated(data.token, data.user);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to switch demo account.');
-    } finally {
-      setSwitchingDemo(false);
-    }
+    setSuccessMsg(null);
   }
 
   async function refreshAuditLogs() {
@@ -158,16 +154,40 @@ export default function App() {
     }
   }
 
+  async function refreshClaimsFromServer(preferredClaimId?: string) {
+    try {
+      const res = await authFetch('/api/claims');
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.claims)) {
+        setClaims(data.claims);
+        if (preferredClaimId) {
+          setSelectedClaimId(preferredClaimId);
+        }
+      }
+    } catch {
+      // Optimistic state already holds the updated claim
+    }
+  }
+
   function handleClaimUpdated(updated: ClaimRecord) {
     setClaims((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     setSelectedClaimId(updated.id);
+    void refreshClaimsFromServer(updated.id);
     void refreshAuditLogs();
   }
 
-  function handleClaimCreated(created: ClaimRecord) {
-    setClaims((prev) => [created, ...prev]);
+  function handleClaimCreated(created: ClaimRecord, warning?: string) {
+    setClaims((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
     setSelectedClaimId(created.id);
     setSection('workspace');
+    if (warning) {
+      showError(warning);
+    } else {
+      showSuccess(
+        `Claim ${created.claimNumber} for ${created.patientName} saved and audited successfully.`
+      );
+    }
+    void refreshClaimsFromServer(created.id);
     void refreshAuditLogs();
   }
 
@@ -240,7 +260,10 @@ export default function App() {
             {authUser.role === 'hospital' ? (
               <button
                 type="button"
-                onClick={() => setShowNewClaimModal(true)}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setShowNewClaimModal(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] rounded-lg hover:bg-[#0D655E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -276,6 +299,26 @@ export default function App() {
               onClick={() => setErrorMsg(null)}
               className="text-red-500 hover:text-red-700 cursor-pointer"
               aria-label="Dismiss alert"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {successMsg && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-4 px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-800"
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{successMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuccessMsg(null)}
+              className="text-emerald-600 hover:text-emerald-800 cursor-pointer"
+              aria-label="Dismiss notification"
             >
               <X className="w-4 h-4" />
             </button>
@@ -336,7 +379,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Signed-in Account & Optional Demo Account Switcher */}
+          {/* Signed-in Account */}
           <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto shrink-0">
             <div className="text-xs text-right">
               <div className="font-semibold text-slate-900">{authUser.name}</div>
@@ -345,25 +388,6 @@ export default function App() {
                 <span className="font-mono">{authUser.email}</span>
               </div>
             </div>
-
-            {demoAccounts.length > 0 && (
-              <select
-                aria-label="Switch Demo Account"
-                value={authUser.isDemo ? authUser.id : ''}
-                disabled={switchingDemo}
-                onChange={(e) => {
-                  if (e.target.value) void handleDemoSwitch(e.target.value);
-                }}
-                className="px-2.5 py-1.5 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30"
-              >
-                <option value="">Demo Account Switcher...</option>
-                {demoAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({getRoleDisplayName(acc.role)})
-                  </option>
-                ))}
-              </select>
-            )}
 
             {authUser.role === 'hospital' && (
               <button
@@ -406,7 +430,7 @@ export default function App() {
             </h2>
             <p className="text-sm text-slate-500 mt-1 mb-4 max-w-md mx-auto">
               {authUser.role === 'patient'
-                ? 'Only claims matching your registered email or policy number appear here. Use the Demo Account Switcher above to preview a patient with an active claim.'
+                ? 'Only claims matching your registered email or policy number appear here. Sign out to log in with another account.'
                 : 'Start by submitting a new cashless hospitalization packet.'}
             </p>
             {authUser.role === 'hospital' && (
@@ -425,7 +449,8 @@ export default function App() {
               <HospitalDeskView
                 claim={activeClaim}
                 onClaimUpdated={handleClaimUpdated}
-                onError={setErrorMsg}
+                onSuccess={showSuccess}
+                onError={showError}
               />
             )}
             {authUser.role === 'reviewer' && (
@@ -433,11 +458,12 @@ export default function App() {
                 claim={activeClaim}
                 currentUser={authUser}
                 onClaimUpdated={handleClaimUpdated}
-                onError={setErrorMsg}
+                onSuccess={showSuccess}
+                onError={showError}
               />
             )}
             {authUser.role === 'patient' && (
-              <PatientTrackerView claim={activeClaim} onError={setErrorMsg} />
+              <PatientTrackerView claim={activeClaim} onError={showError} />
             )}
           </>
         )}
@@ -448,7 +474,7 @@ export default function App() {
           open={showNewClaimModal}
           onClose={() => setShowNewClaimModal(false)}
           onClaimCreated={handleClaimCreated}
-          onError={setErrorMsg}
+          onError={showError}
         />
       )}
     </div>

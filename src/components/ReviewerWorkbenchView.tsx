@@ -16,6 +16,7 @@ interface ReviewerWorkbenchViewProps {
   claim: ClaimRecord;
   currentUser: AuthUser;
   onClaimUpdated: (updated: ClaimRecord) => void;
+  onSuccess?: (msg: string) => void;
   onError: (msg: string) => void;
 }
 
@@ -23,6 +24,7 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
   claim,
   currentUser,
   onClaimUpdated,
+  onSuccess,
   onError,
 }) => {
   const [rationale, setRationale] = useState('');
@@ -59,6 +61,9 @@ export const ReviewerWorkbenchView: React.FC<ReviewerWorkbenchViewProps> = ({
       }
       onClaimUpdated(data.claim);
       setRationale('');
+      onSuccess?.(
+        `Decision (${decision}) saved for claim ${data.claim.claimNumber}.`
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Unable to submit decision.');
     } finally {

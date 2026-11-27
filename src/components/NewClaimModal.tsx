@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Loader2, ScanEye, Upload, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, Loader2, ScanEye, Upload, X } from 'lucide-react';
 import { ClaimRecord } from '../types';
 import { authFetch } from '../utils/api';
 import { SAMPLE_DOCUMENTS } from '../utils/formatters';
@@ -7,7 +7,7 @@ import { SAMPLE_DOCUMENTS } from '../utils/formatters';
 interface NewClaimModalProps {
   open: boolean;
   onClose: () => void;
-  onClaimCreated: (claim: ClaimRecord) => void;
+  onClaimCreated: (claim: ClaimRecord, warning?: string) => void;
   onError: (msg: string) => void;
 }
 
@@ -29,13 +29,22 @@ export const NewClaimModal: React.FC<NewClaimModalProps> = ({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedSamplePath, setSelectedSamplePath] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setModalError(null);
+    }
+  }, [open]);
 
   if (!open) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setModalError(null);
     if (!selectedFile && !selectedSamplePath && !rawText.trim() && !patientName.trim()) {
-      onError('Provide a scanned document, choose a sample scan, or enter patient intake details.');
+      const msg = 'Provide a scanned document, choose a sample scan, or enter patient intake details.';
+      setModalError(msg);
       return;
     }
 
@@ -66,16 +75,20 @@ export const NewClaimModal: React.FC<NewClaimModalProps> = ({
         throw new Error(data.error || 'Failed to create claim.');
       }
 
-      onClaimCreated(data.claim);
+      onClaimCreated(data.claim, data.warning);
       onClose();
       setPatientName('');
+      setPatientEmail('');
       setDiagnosis('');
       setEstimatedAmount('');
       setRawText('');
       setSelectedFile(null);
       setSelectedSamplePath('');
+      setModalError(null);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to create new claim.');
+      const msg = err instanceof Error ? err.message : 'Unable to create new claim.';
+      setModalError(msg);
+      onError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -102,6 +115,25 @@ export const NewClaimModal: React.FC<NewClaimModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          {modalError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-sm text-[#DC2626]"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{modalError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalError(null)}
+                className="text-red-500 hover:text-red-700 cursor-pointer shrink-0"
+                aria-label="Dismiss modal error"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           {/* Quick Sample Scan Selection */}
           <div>
             <span className="block text-xs font-semibold text-slate-700 mb-2">
